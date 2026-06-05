@@ -1,4 +1,4 @@
-This wiki is the running log of **simpler's weekly external-facing changes** —
+> This wiki is the running log of **simpler's weekly external-facing changes** —
 the public interface and feature changes that downstream users need to know
 about. Each Friday-anchored week gets its own page summarizing what changed
 (API signatures, behaviors, new capabilities), with before/after examples and

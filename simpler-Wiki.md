@@ -6,4 +6,5 @@ links to the originating PRs.
 
 # Weekly Changes
 
+- [WEEKLY_CHANGES_2026-06-05_zh (2026-06-05 ~ 2026-06-11)](WEEKLY_CHANGES_2026-06-05_zh)
 - [WEEKLY_CHANGES_2026-05-29_zh (2026-05-29 ~ 2026-06-04)](WEEKLY_CHANGES_2026-05-29_zh)

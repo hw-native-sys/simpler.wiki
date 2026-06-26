@@ -1,11 +1,21 @@
-> This wiki is the running log of **simpler's weekly external-facing changes** —
-the public interface and feature changes that downstream users need to know
-about. Each Friday-anchored week gets its own page summarizing what changed
-(API signatures, behaviors, new capabilities), with before/after examples and
-links to the originating PRs.
+> This wiki is the running log of **simpler's weekly changes**. Two views are
+published each Friday-anchored week — pick whichever fits your interest:
+>
+> - **Weekly Changes (external-facing)** — the public interface and feature
+>   changes downstream users need to know about (API signatures, behaviors, new
+>   capabilities), with before/after examples and links to the originating PRs.
+> - **All PRs (full inventory)** — every PR merged that week (internal +
+>   user-facing), grouped by subsystem, with a size stat and a ✓ marking the
+>   ones that also appear in the curated Weekly Changes. Published from
+>   2026-06-19 onward.
 
-# Weekly Changes
+# Weekly Changes (external-facing)
 
+- [WEEKLY_CHANGES_2026-06-19_zh (2026-06-19 ~ 2026-06-25)](WEEKLY_CHANGES_2026-06-19_zh)
 - [WEEKLY_CHANGES_2026-06-12_zh (2026-06-12 ~ 2026-06-18)](WEEKLY_CHANGES_2026-06-12_zh)
 - [WEEKLY_CHANGES_2026-06-05_zh (2026-06-05 ~ 2026-06-11)](WEEKLY_CHANGES_2026-06-05_zh)
 - [WEEKLY_CHANGES_2026-05-29_zh (2026-05-29 ~ 2026-06-04)](WEEKLY_CHANGES_2026-05-29_zh)
+
+# All PRs (full inventory)
+
+- [WEEKLY_ALL_PRS_2026-06-19_zh (2026-06-19 ~ 2026-06-25)](WEEKLY_ALL_PRS_2026-06-19_zh)

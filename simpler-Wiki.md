@@ -8,6 +8,10 @@ published each Friday-anchored week — pick whichever fits your interest:
 >   user-facing), grouped by subsystem, with a size stat and a ✓ marking the
 >   ones that also appear in the curated Weekly Changes. Published from
 >   2026-06-19 onward.
+>
+> Beyond the weekly log, the **Shared Reference** section below collects
+> standalone guides (troubleshooting, how-tos) that are not tied to a
+> particular week.
 
 # Weekly Changes (external-facing)
 
@@ -21,3 +25,10 @@ published each Friday-anchored week — pick whichever fits your interest:
 
 - [WEEKLY_ALL_PRS_2026-06-26_zh (2026-06-26 ~ 2026-07-02)](WEEKLY_ALL_PRS_2026-06-26_zh)
 - [WEEKLY_ALL_PRS_2026-06-19_zh (2026-06-19 ~ 2026-06-25)](WEEKLY_ALL_PRS_2026-06-19_zh)
+
+# Shared Reference（共享资料）
+
+与具体周次无关的独立指南（故障排查、how-to 等）。
+
+- [设备错误码排查指南（Worker 直跑）](Device-Error-Codes_zh) — trb / rt2 运行时每个
+  设备侧错误码的含义、触发场景与定位方法（含 507018 掩盖、scope_stats 定位、超时竞争）。

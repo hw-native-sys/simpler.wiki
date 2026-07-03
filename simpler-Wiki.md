@@ -11,6 +11,7 @@ published each Friday-anchored week — pick whichever fits your interest:
 
 # Weekly Changes (external-facing)
 
+- [WEEKLY_CHANGES_2026-06-26_zh (2026-06-26 ~ 2026-07-02)](WEEKLY_CHANGES_2026-06-26_zh)
 - [WEEKLY_CHANGES_2026-06-19_zh (2026-06-19 ~ 2026-06-25)](WEEKLY_CHANGES_2026-06-19_zh)
 - [WEEKLY_CHANGES_2026-06-12_zh (2026-06-12 ~ 2026-06-18)](WEEKLY_CHANGES_2026-06-12_zh)
 - [WEEKLY_CHANGES_2026-06-05_zh (2026-06-05 ~ 2026-06-11)](WEEKLY_CHANGES_2026-06-05_zh)
@@ -18,4 +19,5 @@ published each Friday-anchored week — pick whichever fits your interest:
 
 # All PRs (full inventory)
 
+- [WEEKLY_ALL_PRS_2026-06-26_zh (2026-06-26 ~ 2026-07-02)](WEEKLY_ALL_PRS_2026-06-26_zh)
 - [WEEKLY_ALL_PRS_2026-06-19_zh (2026-06-19 ~ 2026-06-25)](WEEKLY_ALL_PRS_2026-06-19_zh)

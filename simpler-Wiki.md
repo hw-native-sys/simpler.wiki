@@ -24,5 +24,6 @@ published each Friday-anchored week — pick whichever fits your interest:
 
 # Shared Documents
 
-- [设备错误码排查指南（Worker 直跑）](Device-Error-Codes_zh) — trb / rt2 运行时每个
-  设备侧错误码的含义、触发场景与定位方法（含 507018 掩盖、scope_stats 定位、超时竞争）。
+- [Device Error Code Troubleshooting (Worker direct run)](Device-Error-Codes_zh) —
+  meaning, trigger scenarios, and diagnosis of every device-side error code in the
+  trb / rt2 runtime (507018 masking, scope_stats localization, timeout races).

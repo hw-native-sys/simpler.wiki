@@ -1,3 +1,5 @@
+# simpler Wiki
+
 > This wiki is the running log of **simpler's weekly changes**. Two views are
 published each Friday-anchored week — pick whichever fits your interest:
 >
@@ -9,8 +11,9 @@ published each Friday-anchored week — pick whichever fits your interest:
 >   ones that also appear in the curated Weekly Changes. Published from
 >   2026-06-19 onward.
 
-# Weekly Changes (external-facing)
+## Weekly Changes (external-facing)
 
+- [WEEKLY_CHANGES_2026-10-09_zh (2026-10-09 ~ 2026-10-15)](WEEKLY_CHANGES_2026-10-09_zh)
 - [WEEKLY_CHANGES_2026-09-18_zh (2026-09-18 ~ 2026-10-08)](WEEKLY_CHANGES_2026-09-18_zh)
 - [WEEKLY_CHANGES_2026-09-11_zh (2026-09-11 ~ 2026-09-17)](WEEKLY_CHANGES_2026-09-11_zh)
 - [WEEKLY_CHANGES_2026-09-04_zh (2026-09-04 ~ 2026-09-10)](WEEKLY_CHANGES_2026-09-04_zh)
@@ -29,8 +32,9 @@ published each Friday-anchored week — pick whichever fits your interest:
 - [WEEKLY_CHANGES_2026-06-05_zh (2026-06-05 ~ 2026-06-11)](WEEKLY_CHANGES_2026-06-05_zh)
 - [WEEKLY_CHANGES_2026-05-29_zh (2026-05-29 ~ 2026-06-04)](WEEKLY_CHANGES_2026-05-29_zh)
 
-# All PRs (full inventory)
+## All PRs (full inventory)
 
+- [WEEKLY_ALL_PRS_2026-10-09_zh (2026-10-09 ~ 2026-10-15)](WEEKLY_ALL_PRS_2026-10-09_zh)
 - [WEEKLY_ALL_PRS_2026-09-18_zh (2026-09-18 ~ 2026-10-08)](WEEKLY_ALL_PRS_2026-09-18_zh)
 - [WEEKLY_ALL_PRS_2026-09-11_zh (2026-09-11 ~ 2026-09-17)](WEEKLY_ALL_PRS_2026-09-11_zh)
 - [WEEKLY_ALL_PRS_2026-09-04_zh (2026-09-04 ~ 2026-09-10)](WEEKLY_ALL_PRS_2026-09-04_zh)
@@ -46,7 +50,7 @@ published each Friday-anchored week — pick whichever fits your interest:
 - [WEEKLY_ALL_PRS_2026-06-26_zh (2026-06-26 ~ 2026-07-02)](WEEKLY_ALL_PRS_2026-06-26_zh)
 - [WEEKLY_ALL_PRS_2026-06-19_zh (2026-06-19 ~ 2026-06-25)](WEEKLY_ALL_PRS_2026-06-19_zh)
 
-# Shared Documents
+## Shared Documents
 
 - [Device Error Code Troubleshooting (Worker direct run)](Device-Error-Codes_zh) —
   meaning, trigger scenarios, and diagnosis of every device-side error code in the

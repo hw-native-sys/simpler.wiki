@@ -46,6 +46,42 @@
 
 ## 二、新特性
 
+### 0. Pipeline 概览：沿一次 run 理解配置与收益
+
+对 L3 Worker，一次 run 就是通过 `submit()` 提交的一次顶层编排。以下以单 chip 为例，说明多轮 run 如何处于不同阶段：
+
+```text
+接纳 run / host 编排 → 获得运行资源并准备 → 提交到设备 → 完成并归还容量
+```
+
+| 配置 | 限制什么 | 默认值 | 达到上限后 |
+| ---- | -------- | ------ | ---------- |
+| `pending_run_depth` | 已接纳、尚未完成的 run 总数，包含正在执行的 run | `0`：跟随实际获批的 pipeline 深度 | 下一次 `submit()` 等待，暂不开始该轮编排 |
+| `pipeline_depth` | 申请的运行资源套数，按运行时需要包含 host 状态和 device 工作区 | `2` | 已接纳的 run 等待空闲资源 |
+| `launch_depth` | 已提交到设备、但尚未完成整个生命周期的 run 数量 | `1` | 已准备好的后继等待入队 |
+
+```python
+from simpler import Worker
+
+worker = Worker(level=3, platform="a2a3", runtime="host_build_graph",
+                device_count=1, num_sub_workers=0,
+                pending_run_depth=4, pipeline_depth=3, launch_depth=2)
+```
+
+**举例：** 资源申请成功且满足提前入队条件时，可以出现这样的状态：A 正在设备执行，B 已入队等待 A，C 已准备好、等待入队名额，D 已接纳、等待运行资源；第五次提交等待接纳容量。这是同一批四轮 run 受到三个限制，三个深度不能相加。随着每轮完成，容量归还，后续 run 依次补上，无需等整批完成再重新启动。
+
+**节省哪些时间：** A 在设备执行时，host 可以准备 B，并带着等待 A 完成的设备依赖将 B 提前入队。这样 B 可在 A 的设备完成边界之后启动，减少两轮之间等待 A 的 host 结果处理与清理、再准备和提交 B 的空档。设备算子仍串行执行，收益来自 host 工作与设备执行重叠，以及减少轮次间的空闲。若调用方始终使用 `run()`，或每次 `submit()` 后立即等待完成，就无法持续保持多轮在途。
+
+**当前现状** — L3 Program Worker 普通执行、关闭采集：
+
+| 运行时 | A2/A3 onboard | A5 onboard | A2/A3、A5 sim |
+| ------ | ------------- | ---------- | ------------- |
+| HBG | 支持 depth N | 支持 depth N | 不支持重叠准备与提前入队 |
+| TMR | 支持 depth N | 支持 depth N | 不支持重叠准备与提前入队 |
+
+- 当前上述真机组合均已支持 depth N，没有仅支持 depth 2 的组合；2 是默认资源深度。实际 N 受资源获批和分配结果限制。
+- TMR 重叠准备要求命中兼容的预建 arena 缓存；不兼容时等待前驱完成后再准备。
+
 ### 1. Chip callable 支持 2048 个 kernel — [#2544](https://github.com/hw-native-sys/simpler/pull/2544) [#2551](https://github.com/hw-native-sys/simpler/pull/2551)
 
 *两种架构及两种运行时；共享 callable 契约，也适用于外部调用方。*

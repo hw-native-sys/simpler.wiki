@@ -46,33 +46,41 @@
 
 ## 二、新特性
 
-### 0. Pipeline 概览：沿一次 run 理解配置与收益
+### 2.0 异步提交：重叠 host 准备与设备执行，减少执行空档
 
-对 L3 Worker，一次 run 就是通过 `submit()` 提交的一次顶层编排。以下以单 chip 为例，说明多轮 run 如何处于不同阶段：
+异步提交将提交任务与等待完成分开，主要有三个动机：
+
+1. **让 host 管理多次异步 launch，支撑 vLLM 等框架接入。** kernel mode 通过 L2 入口借用调用方已有的设备/context 和 stream，完成入队后返回，让 host 继续提交后续工作。这要求 host 跟踪每次 launch 的参数快照、执行顺序、完成边界和资源占用，保证设备仍在使用的资源不会被覆盖或提前回收。
+2. **掩盖 L2 内部移到 host 的编排开销。** TMR 在 device 编排，HBG 将编排移到 host 后，多出一段 host 工作；希望将后继的这段编排、资源准备和提交，与前驱的 device 执行重叠。
+3. **进一步掩盖 L3+ 的 host 编排与调度开销。** 更高层也有 host 工作，因此目标是将同一套异步提交与完成模型应用到所有层级，让各层的 host 开销尽量与 device 执行重叠。这些跨层能力目前仍在逐步补齐。
+
+实现这一模型，需要在各层区分**可以共享、但必须按序串行复用的资源**，以及**执行重叠时必须独立保留的资源**；同时管理准备、提交、执行、完成和回收的生命周期，避免后继覆盖前驱仍在使用的资源，或在执行结束前提前回收。
+
+**三轮时序示例：** 以下只画最终落到同一 chip 上的 A、B、C 三次执行，假设输入已就绪且满足重叠条件。每次先准备资源（`PREP`，含必要的数据上传），再提交（`^`），随后在设备执行（`EXEC`）；`WAIT` 表示已提交、等待前驱的设备完成依赖，`F` 表示 host 结果处理与清理。准备、执行、清理分别假设耗时 2、6、1，忽略 launch 调用自身耗时；数字仅作示意，非实测。
 
 ```text
-接纳 run / host 编排 → 获得运行资源并准备 → 提交到设备 → 完成并归还容量
+Time        0     2     4     6     8     10    12    14    16    18    20 21
+A host      [PREP]^                 [F]
+A device          [-----EXEC A-----]
+
+B host            [PREP]^                             [F]
+B device                [---WAIT---][-----EXEC B-----]
+
+C host                  [PREP]^                                         [F]
+C device                      [---------WAIT---------][-----EXEC C-----]
+
+PREP = resource preparation; ^ = enqueue after PREP
+WAIT = queued device wait; EXEC = device execution; F = host cleanup
 ```
 
-| 配置 | 限制什么 | 默认值 | 达到上限后 |
-| ---- | -------- | ------ | ---------- |
-| `pending_run_depth` | 已接纳、尚未完成的 run 总数，包含正在执行的 run | `0`：跟随实际获批的 pipeline 深度 | 下一次 `submit()` 等待，暂不开始该轮编排 |
-| `pipeline_depth` | 申请的运行资源套数，按运行时需要包含 host 状态和 device 工作区 | `2` | 已接纳的 run 等待空闲资源 |
-| `launch_depth` | 已提交到设备、但尚未完成整个生命周期的 run 数量 | `1` | 已准备好的后继等待入队 |
+**节省哪些时间：**
 
-```python
-from simpler import Worker
+- **准备与执行重叠：** A 在设备执行时，host 完成 B、C 的资源准备并提前提交，后继准备不再占用两次设备执行之间的时间。
+- **收尾与后继执行重叠：** A 的设备执行结束后，B 即可开始，host 同时处理 A 的结果并清理；B、C 之间同理，后继入队无需等待前驱的 host 收尾。
 
-worker = Worker(level=3, platform="a2a3", runtime="host_build_graph",
-                device_count=1, num_sub_workers=0,
-                pending_run_depth=4, pipeline_depth=3, launch_depth=2)
-```
+示例中设备执行仍串行，总计算时间仍为 18；三次执行全部完成为 21，逐次准备、执行、清理则需 27。节省的是两段各 3 的设备空档，实际收益取决于资源准备耗时、数据依赖和调用方能否持续提交后继工作。
 
-**举例：** 资源申请成功且满足提前入队条件时，可以出现这样的状态：A 正在设备执行，B 已入队等待 A，C 已准备好、等待入队名额，D 已接纳、等待运行资源；第五次提交等待接纳容量。这是同一批四轮 run 受到三个限制，三个深度不能相加。随着每轮完成，容量归还，后续 run 依次补上，无需等整批完成再重新启动。
-
-**节省哪些时间：** A 在设备执行时，host 可以准备 B，并带着等待 A 完成的设备依赖将 B 提前入队。这样 B 可在 A 的设备完成边界之后启动，减少两轮之间等待 A 的 host 结果处理与清理、再准备和提交 B 的空档。设备算子仍串行执行，收益来自 host 工作与设备执行重叠，以及减少轮次间的空闲。若调用方始终使用 `run()`，或每次 `submit()` 后立即等待完成，就无法持续保持多轮在途。
-
-**当前现状** — L3 Program Worker 普通执行、关闭采集：
+**流水线重叠支持情况** — L3 Program Worker 普通执行、关闭采集：
 
 | 运行时 | A2/A3 onboard | A5 onboard | A2/A3、A5 sim |
 | ------ | ------------- | ---------- | ------------- |
@@ -82,27 +90,22 @@ worker = Worker(level=3, platform="a2a3", runtime="host_build_graph",
 - 当前上述真机组合均已支持 depth N，没有仅支持 depth 2 的组合；2 是默认资源深度。实际 N 受资源获批和分配结果限制。
 - TMR 重叠准备要求命中兼容的预建 arena 缓存；不兼容时等待前驱完成后再准备。
 
-### 1. Chip callable 支持 2048 个 kernel — [#2544](https://github.com/hw-native-sys/simpler/pull/2544) [#2551](https://github.com/hw-native-sys/simpler/pull/2551)
+**新特性总览：**
 
-*两种架构及两种运行时；共享 callable 契约，也适用于外部调用方。*
+| 编号 | 分类 | 新特性 | PR |
+| ---- | ---- | ------ | -- |
+| 2.1 | 异步提交相关 | 按 context 配置流水线资源容量 | [#2531](https://github.com/hw-native-sys/simpler/pull/2531) [#2571](https://github.com/hw-native-sys/simpler/pull/2571) |
+| 2.2 | 异步提交相关 | A2/A3 TMR 后继入队不再等待前驱的 host 清理 | [#2560](https://github.com/hw-native-sys/simpler/pull/2560) |
+| 2.3 | 异步提交相关 | 泳道采集支持入队深度二和三 | [#2514](https://github.com/hw-native-sys/simpler/pull/2514) [#2534](https://github.com/hw-native-sys/simpler/pull/2534) |
+| 2.4 | 异步提交相关 | 每次 run 的泳道文件保存到各自的输出目录 | [#2563](https://github.com/hw-native-sys/simpler/pull/2563) |
+| 2.5 | 异步提交相关 | 新增 Qwen 提前入队与设备 token 传递验证脚本 | [#2511](https://github.com/hw-native-sys/simpler/pull/2511) [#2568](https://github.com/hw-native-sys/simpler/pull/2568) |
+| 2.6 | 其他特性 | Chip callable 支持 2048 个 kernel | [#2544](https://github.com/hw-native-sys/simpler/pull/2544) [#2551](https://github.com/hw-native-sys/simpler/pull/2551) |
+| 2.7 | 其他特性 | 补充日志，将 AICore 故障对应到具体 kernel 和 run | [#2536](https://github.com/hw-native-sys/simpler/pull/2536) |
+| 2.8 | 其他特性 | 完善超时失败日志，调整半程诊断日志的打印时机 | [#2424](https://github.com/hw-native-sys/simpler/pull/2424) |
+| 2.9 | 其他特性 | 安装后的 wheel 携带源码来源信息 | [#2541](https://github.com/hw-native-sys/simpler/pull/2541) |
+| 2.10 | 其他特性 | 减少 HBG host 绑定阶段的重复工作 | [#2566](https://github.com/hw-native-sys/simpler/pull/2566) |
 
-**Why:** 超过 1024 个 kernel 的 callable 会触及 Python 构造器与运行时函数表的上限。大型生成式编排无法注册全部内核。
-
-**How:** 构造器、校验器和运行时表现在最多接受 2048 个 kernel；Python 通过只读类属性提供权威容量值。
-
-```python
-from simpler.task_interface import ChipCallable
-
-print(ChipCallable.MAX_CHILDREN)  # 2048
-```
-
-**移除：** 1024 个 kernel 的上限。
-
-**新增：** 共享容量定义和 `ChipCallable.MAX_CHILDREN`。
-
-**传输契约：** callable 的固定 kernel 数组扩大，但 ABI 版本号未变。需要重新构建原生调用方，并使用相匹配的绑定与运行时库。
-
-### 2. 按 context 配置流水线资源容量 — [#2531](https://github.com/hw-native-sys/simpler/pull/2531) [#2571](https://github.com/hw-native-sys/simpler/pull/2571)
+### 2.1 按 context 配置流水线资源容量 — [#2531](https://github.com/hw-native-sys/simpler/pull/2531) [#2571](https://github.com/hw-native-sys/simpler/pull/2571)
 
 *作为根节点的 L3 Program Worker；资源配额覆盖两种架构及两种运行时。仿真仍不支持提前入队。*
 
@@ -118,9 +121,9 @@ worker = Worker(level=3, platform="a2a3", runtime="host_build_graph",
                 pipeline_depth=8, launch_depth=4)
 ```
 
-此配置申请八套资源，完成前最多允许四个 run 已入队，设备算子仍串行执行。默认仍为 `pipeline_depth=2`、`launch_depth=1`；更大配额需要成功分配对应资源，显式请求未获满足会启动失败。泳道采集另有容量限制，见功能 4。
+此配置申请八套资源，完成前最多允许四个 run 已入队，设备算子仍串行执行。默认仍为 `pipeline_depth=2`、`launch_depth=1`；更大配额需要成功分配对应资源，显式请求未获满足会启动失败。泳道采集另有容量限制，见功能 2.3。
 
-### 3. A2/A3 TMR 后继入队不再等待前驱的 host 清理 — [#2560](https://github.com/hw-native-sys/simpler/pull/2560)
+### 2.2 A2/A3 TMR 后继入队不再等待前驱的 host 清理 — [#2560](https://github.com/hw-native-sys/simpler/pull/2560)
 
 *A2/A3 真机、`tensormap_and_ringbuffer`；覆盖一个或两个本地 chip 端点的三级 Worker。*
 
@@ -135,9 +138,9 @@ worker = Worker(level=3, platform="a2a3", runtime="tensormap_and_ringbuffer",
                 device_count=1, num_sub_workers=0, launch_depth=2)
 ```
 
-此示例使用默认 `pipeline_depth=2` 即可。重叠准备要求命中兼容的预建 arena 缓存。设备算子仍串行执行；仿真、诊断联合入队和存活的通信资源仍不在提前入队能力范围内。更大资源配额与入队深度按功能 2 配置。
+此示例使用默认 `pipeline_depth=2` 即可。重叠准备要求命中兼容的预建 arena 缓存。设备算子仍串行执行；仿真、诊断联合入队和存活的通信资源仍不在提前入队能力范围内。更大资源配额与入队深度按功能 2.1 配置。
 
-### 4. 泳道采集支持入队深度二和三 — [#2514](https://github.com/hw-native-sys/simpler/pull/2514) [#2534](https://github.com/hw-native-sys/simpler/pull/2534)
+### 2.3 泳道采集支持入队深度二和三 — [#2514](https://github.com/hw-native-sys/simpler/pull/2514) [#2534](https://github.com/hw-native-sys/simpler/pull/2534)
 
 *泳道采集时提前入队：A2/A3 真机 `host_build_graph`；共享采集器的变更也服务于其他调用方。*
 
@@ -150,9 +153,9 @@ python tests/st/a2a3/host_build_graph/early_enqueue/test_early_enqueue.py \
   -p a2a3 --case three_run_capacity_swimlane
 ```
 
-保留采集使用 `collect_across_runs=True`，提前入队的 run 必须使用相同的受支持级别。采集器仍最多保留三个开放 run，增大 `pipeline_depth` 不会提高这一诊断上限，诊断提前入队也要求受支持的 `launch_depth`。Args-dump、PMU、dep-gen 和 scope-stats 仍会阻止诊断联合入队。产物发现方式见功能 5。
+保留采集使用 `collect_across_runs=True`，提前入队的 run 必须使用相同的受支持级别。采集器仍最多保留三个开放 run，增大 `pipeline_depth` 不会提高这一诊断上限，诊断提前入队也要求受支持的 `launch_depth`。Args-dump、PMU、dep-gen 和 scope-stats 仍会阻止诊断联合入队。产物发现方式见功能 2.4。
 
-### 5. 每次 run 的泳道文件保存到各自的输出目录 — [#2563](https://github.com/hw-native-sys/simpler/pull/2563)
+### 2.4 每次 run 的泳道文件保存到各自的输出目录 — [#2563](https://github.com/hw-native-sys/simpler/pull/2563)
 
 *共享平台与 Worker 的产物发布；`simpler_setup/tools/swimlane_converter.py` 的目录发现。*
 
@@ -165,9 +168,9 @@ python -m simpler_setup.tools.swimlane_converter outputs/dfx_outputs \
   --dispatch d0:retained
 ```
 
-两种形式同时存在时，用 `d0:fixed` 选择固定文件采集；转换器分别处理两者。无身份的保留型产物需要显式指定文件输入。运行时采集能力见功能 4。
+两种形式同时存在时，用 `d0:fixed` 选择固定文件采集；转换器分别处理两者。无身份的保留型产物需要显式指定文件输入。运行时采集能力见功能 2.3。
 
-### 6. 新增 Qwen 提前入队与设备 token 传递验证脚本 — [#2511](https://github.com/hw-native-sys/simpler/pull/2511) [#2568](https://github.com/hw-native-sys/simpler/pull/2568)
+### 2.5 新增 Qwen 提前入队与设备 token 传递验证脚本 — [#2511](https://github.com/hw-native-sys/simpler/pull/2511) [#2568](https://github.com/hw-native-sys/simpler/pull/2568)
 
 *仅场景测试/示例层：A3 `host_build_graph` 的 `qwen3_14b_serving_effective`；没有 `src/` 变更。*
 
@@ -190,7 +193,27 @@ python device_feedback_worker_submit.py \
 
 独立请求可用相同必填参数运行 `clone_worker_submit.py`。反馈验证范围为固定步数 decode、单端点、已知布局和关闭诊断；设备算子仍串行执行。
 
-### 7. 补充日志，将 AICore 故障对应到具体 kernel 和 run — [#2536](https://github.com/hw-native-sys/simpler/pull/2536)
+### 2.6 Chip callable 支持 2048 个 kernel — [#2544](https://github.com/hw-native-sys/simpler/pull/2544) [#2551](https://github.com/hw-native-sys/simpler/pull/2551)
+
+*两种架构及两种运行时；共享 callable 契约，也适用于外部调用方。*
+
+**Why:** 超过 1024 个 kernel 的 callable 会触及 Python 构造器与运行时函数表的上限。大型生成式编排无法注册全部内核。
+
+**How:** 构造器、校验器和运行时表现在最多接受 2048 个 kernel；Python 通过只读类属性提供权威容量值。
+
+```python
+from simpler.task_interface import ChipCallable
+
+print(ChipCallable.MAX_CHILDREN)  # 2048
+```
+
+**移除：** 1024 个 kernel 的上限。
+
+**新增：** 共享容量定义和 `ChipCallable.MAX_CHILDREN`。
+
+**传输契约：** callable 的固定 kernel 数组扩大，但 ABI 版本号未变。需要重新构建原生调用方，并使用相匹配的绑定与运行时库。
+
+### 2.7 补充日志，将 AICore 故障对应到具体 kernel 和 run — [#2536](https://github.com/hw-native-sys/simpler/pull/2536)
 
 *两种真机架构；共享平台补充 host 日志，HBG 补充 device 日志。*
 
@@ -211,7 +234,7 @@ rg 'DISPATCH|CLUSTER|TASK' device.log
 
 需要开发者对照两份日志；host 不会读取或转印 device log。上传记录和调度记录不代表 AICore 实际取到的代码内容；完成检查失败的 L2 执行也可能继承了前一次执行的错误。
 
-### 8. 完善超时失败日志，调整半程诊断日志的打印时机 — [#2424](https://github.com/hw-native-sys/simpler/pull/2424)
+### 2.8 完善超时失败日志，调整半程诊断日志的打印时机 — [#2424](https://github.com/hw-native-sys/simpler/pull/2424)
 
 *两种架构的 `tensormap_and_ringbuffer`；适用于所有调用方的运行时诊断。*
 
@@ -228,7 +251,7 @@ rg 'CLUSTER|SHUTDOWN_SNAPSHOT|ASYNC_WAIT' device.log
 
 以上信息均打印在 device log。异步等待详情最多 16 行，A5 RDMA 详情仍只在最终退出时打印。原致命错误保持 ERROR 级别，超时阈值与任务完成规则不变。
 
-### 9. 安装后的 wheel 携带源码来源信息 — [#2541](https://github.com/hw-native-sys/simpler/pull/2541)
+### 2.9 安装后的 wheel 携带源码来源信息 — [#2541](https://github.com/hw-native-sys/simpler/pull/2541)
 
 *打包层：CMake 安装；运行时 API 无变化。*
 
@@ -244,7 +267,7 @@ print(files("simpler_setup").joinpath("_assets/simpler.pin").read_text())
 
 没有 Git 证据的源码归档构建不生成该文件。它记录打包时的源码来源，不证明二进制身份或后续安装文件的完整性。
 
-### 10. 减少 HBG host 绑定阶段的重复工作 — [#2566](https://github.com/hw-native-sys/simpler/pull/2566)
+### 2.10 减少 HBG host 绑定阶段的重复工作 — [#2566](https://github.com/hw-native-sys/simpler/pull/2566)
 
 *两种架构的 `host_build_graph`；适用于所有调用方的运行时绑定。*
 
